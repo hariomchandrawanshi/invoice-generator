@@ -7,10 +7,39 @@ import type {
   PersistedWorkspace,
   StoredInvoiceStatus,
 } from '../types/invoice';
+import { parseLocalIsoDate } from '../utils/dates';
+import { isSafeLogoDataUrl } from '../utils/logo';
 import { CURRENCIES } from '../utils/money';
+import { isValidUrl, MAX_NUMERIC_VALUE } from '../utils/validation';
 
 const STORAGE_KEY = 'invoice-generator.workspace.v1';
+const MAX_BACKUP_BYTES = 10 * 1024 * 1024; // 10 MB safety limit
+const MAX_INVOICES = 5000;
+const MAX_ITEMS_PER_INVOICE = 500;
+const MAX_SHORT_TEXT = 256;
+const MAX_LONG_TEXT = 10_000;
 export const CURRENT_SCHEMA_VERSION = 1;
+
+function cleanText(value: unknown, maxLength = MAX_SHORT_TEXT, fallback = ''): string {
+  if (typeof value !== 'string') return fallback;
+  return value.length > maxLength ? value.slice(0, maxLength) : value;
+}
+
+function cleanWebsite(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim().slice(0, 2048);
+  return isValidUrl(trimmed) ? trimmed : '';
+}
+
+function cleanDate(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return parseLocalIsoDate(value) ? value : '';
+}
+
+function cleanNonNegative(value: unknown, max = MAX_NUMERIC_VALUE): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return 0;
+  return Math.min(value, max);
+}
 
 export function createDefaultSettings(): AppSettings {
   return {
@@ -75,20 +104,20 @@ function sanitizeSettings(raw: unknown): AppSettings {
 
   return {
     business: {
-      name: typeof biz.name === 'string' ? biz.name : defaults.business.name,
-      logoDataUrl: typeof biz.logoDataUrl === 'string' ? biz.logoDataUrl : null,
-      email: typeof biz.email === 'string' ? biz.email : '',
-      phone: typeof biz.phone === 'string' ? biz.phone : '',
-      website: typeof biz.website === 'string' ? biz.website : '',
-      address: typeof biz.address === 'string' ? biz.address : '',
-      taxId: typeof biz.taxId === 'string' ? biz.taxId : '',
+      name: cleanText(biz.name, MAX_SHORT_TEXT, defaults.business.name),
+      logoDataUrl: isSafeLogoDataUrl(biz.logoDataUrl) ? biz.logoDataUrl : null,
+      email: cleanText(biz.email, 254),
+      phone: cleanText(biz.phone, 64),
+      website: cleanWebsite(biz.website),
+      address: cleanText(biz.address, MAX_LONG_TEXT),
+      taxId: cleanText(biz.taxId, 128),
     },
     defaultCurrency: isValidCurrency(obj.defaultCurrency) ? obj.defaultCurrency : defaults.defaultCurrency,
     numbering: {
-      prefix: typeof num.prefix === 'string' ? num.prefix : defaults.numbering.prefix,
+      prefix: cleanText(num.prefix, 32, defaults.numbering.prefix),
       nextNumber:
         typeof num.nextNumber === 'number' && Number.isFinite(num.nextNumber) && num.nextNumber >= 1
-          ? Math.floor(num.nextNumber)
+          ? Math.min(Math.floor(num.nextNumber), 999_999_999)
           : defaults.numbering.nextNumber,
       padding:
         typeof num.padding === 'number' && Number.isFinite(num.padding) && num.padding >= 1 && num.padding <= 8
@@ -98,14 +127,11 @@ function sanitizeSettings(raw: unknown): AppSettings {
     defaultPaymentTerms: isValidPaymentTerm(obj.defaultPaymentTerms)
       ? obj.defaultPaymentTerms
       : defaults.defaultPaymentTerms,
-    defaultTaxLabel: typeof obj.defaultTaxLabel === 'string' ? obj.defaultTaxLabel : defaults.defaultTaxLabel,
-    defaultTaxRate:
-      typeof obj.defaultTaxRate === 'number' && Number.isFinite(obj.defaultTaxRate) && obj.defaultTaxRate >= 0
-        ? Math.min(obj.defaultTaxRate, 100)
-        : defaults.defaultTaxRate,
-    defaultPaymentInfo: typeof obj.defaultPaymentInfo === 'string' ? obj.defaultPaymentInfo : '',
-    defaultNotes: typeof obj.defaultNotes === 'string' ? obj.defaultNotes : defaults.defaultNotes,
-    locale: typeof obj.locale === 'string' ? obj.locale : defaults.locale,
+    defaultTaxLabel: cleanText(obj.defaultTaxLabel, 64, defaults.defaultTaxLabel),
+    defaultTaxRate: cleanNonNegative(obj.defaultTaxRate, 100),
+    defaultPaymentInfo: cleanText(obj.defaultPaymentInfo, MAX_LONG_TEXT),
+    defaultNotes: cleanText(obj.defaultNotes, MAX_LONG_TEXT, defaults.defaultNotes),
+    locale: cleanText(obj.locale, 16, defaults.locale),
   };
 }
 
@@ -120,56 +146,54 @@ function sanitizeInvoice(raw: unknown): Invoice | null {
   const rawItems = Array.isArray(obj.items) ? obj.items : [];
 
   const items = rawItems
+    .slice(0, MAX_ITEMS_PER_INVOICE)
     .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
     .map((entry) => ({
-      id: typeof entry.id === 'string' && entry.id ? entry.id : generateId(),
-      description: typeof entry.description === 'string' ? entry.description : '',
-      quantity: typeof entry.quantity === 'number' && Number.isFinite(entry.quantity) ? entry.quantity : 0,
-      unitPrice: typeof entry.unitPrice === 'number' && Number.isFinite(entry.unitPrice) ? entry.unitPrice : 0,
+      id: typeof entry.id === 'string' && entry.id.trim() ? entry.id.slice(0, 128) : generateId(),
+      description: cleanText(entry.description, 1000),
+      quantity: cleanNonNegative(entry.quantity),
+      unitPrice: cleanNonNegative(entry.unitPrice),
     }));
 
   const nowIso = new Date().toISOString();
 
   return {
-    id: obj.id,
-    invoiceNumber: obj.invoiceNumber,
-    issueDate: typeof obj.issueDate === 'string' ? obj.issueDate : '',
-    dueDate: typeof obj.dueDate === 'string' ? obj.dueDate : '',
+    id: obj.id.slice(0, 128),
+    invoiceNumber: cleanText(obj.invoiceNumber, 64),
+    issueDate: cleanDate(obj.issueDate),
+    dueDate: cleanDate(obj.dueDate),
     currency: isValidCurrency(obj.currency) ? obj.currency : 'USD',
     paymentTerms: isValidPaymentTerm(obj.paymentTerms) ? obj.paymentTerms : 'net_30',
     status: isValidStoredStatus(obj.status) ? obj.status : 'draft',
-    paidAt: typeof obj.paidAt === 'string' ? obj.paidAt : null,
+    paidAt: typeof obj.paidAt === 'string' ? obj.paidAt.slice(0, 64) : null,
     business: {
-      name: typeof biz.name === 'string' ? biz.name : '',
-      logoDataUrl: typeof biz.logoDataUrl === 'string' ? biz.logoDataUrl : null,
-      email: typeof biz.email === 'string' ? biz.email : '',
-      phone: typeof biz.phone === 'string' ? biz.phone : '',
-      website: typeof biz.website === 'string' ? biz.website : '',
-      address: typeof biz.address === 'string' ? biz.address : '',
-      taxId: typeof biz.taxId === 'string' ? biz.taxId : '',
+      name: cleanText(biz.name, MAX_SHORT_TEXT),
+      logoDataUrl: isSafeLogoDataUrl(biz.logoDataUrl) ? biz.logoDataUrl : null,
+      email: cleanText(biz.email, 254),
+      phone: cleanText(biz.phone, 64),
+      website: cleanWebsite(biz.website),
+      address: cleanText(biz.address, MAX_LONG_TEXT),
+      taxId: cleanText(biz.taxId, 128),
     },
     client: {
-      name: typeof cli.name === 'string' ? cli.name : '',
-      company: typeof cli.company === 'string' ? cli.company : '',
-      email: typeof cli.email === 'string' ? cli.email : '',
-      phone: typeof cli.phone === 'string' ? cli.phone : '',
-      address: typeof cli.address === 'string' ? cli.address : '',
+      name: cleanText(cli.name, MAX_SHORT_TEXT),
+      company: cleanText(cli.company, MAX_SHORT_TEXT),
+      email: cleanText(cli.email, 254),
+      phone: cleanText(cli.phone, 64),
+      address: cleanText(cli.address, MAX_LONG_TEXT),
     },
     items,
     discountType: obj.discountType === 'fixed' ? 'fixed' : 'percentage',
     discountValue:
-      typeof obj.discountValue === 'number' && Number.isFinite(obj.discountValue) && obj.discountValue >= 0
-        ? obj.discountValue
-        : 0,
-    taxLabel: typeof obj.taxLabel === 'string' ? obj.taxLabel : 'Tax',
-    taxRate:
-      typeof obj.taxRate === 'number' && Number.isFinite(obj.taxRate) && obj.taxRate >= 0
-        ? Math.min(obj.taxRate, 100)
-        : 0,
-    paymentInfo: typeof obj.paymentInfo === 'string' ? obj.paymentInfo : '',
-    notes: typeof obj.notes === 'string' ? obj.notes : '',
-    createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : nowIso,
-    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : nowIso,
+      obj.discountType === 'fixed'
+        ? cleanNonNegative(obj.discountValue)
+        : cleanNonNegative(obj.discountValue, 100),
+    taxLabel: cleanText(obj.taxLabel, 64, 'Tax'),
+    taxRate: cleanNonNegative(obj.taxRate, 100),
+    paymentInfo: cleanText(obj.paymentInfo, MAX_LONG_TEXT),
+    notes: cleanText(obj.notes, MAX_LONG_TEXT),
+    createdAt: typeof obj.createdAt === 'string' ? obj.createdAt.slice(0, 64) : nowIso,
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt.slice(0, 64) : nowIso,
   };
 }
 
@@ -237,6 +261,9 @@ export function clearWorkspace(): void {
 
 /** Parse and validate an imported JSON backup file. */
 export function parseBackupJson(jsonText: string): PersistedWorkspace {
+  if (jsonText.length > MAX_BACKUP_BYTES) {
+    throw new Error('Backup file is too large (maximum 10 MB).');
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonText);
@@ -250,7 +277,22 @@ export function parseBackupJson(jsonText: string): PersistedWorkspace {
   if (!Array.isArray(obj.invoices)) {
     throw new Error('Backup file is missing the invoices list.');
   }
-  const invoices = obj.invoices.map(sanitizeInvoice).filter((inv): inv is Invoice => inv !== null);
+
+  const seenIds = new Set<string>();
+  const invoices = obj.invoices
+    .slice(0, MAX_INVOICES)
+    .map(sanitizeInvoice)
+    .filter((inv): inv is Invoice => inv !== null)
+    .map((inv) => {
+      if (seenIds.has(inv.id)) {
+        const nextId = generateId();
+        seenIds.add(nextId);
+        return { ...inv, id: nextId };
+      }
+      seenIds.add(inv.id);
+      return inv;
+    });
+
   const settings = sanitizeSettings(obj.settings);
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,

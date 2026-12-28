@@ -66,7 +66,7 @@ export function buildSampleInvoice(settings: AppSettings): Invoice {
     taxRate: settings.defaultTaxRate || 10,
     paymentInfo:
       settings.defaultPaymentInfo ||
-      'Bank: First Commerce Bank\nAccount Name: Northstar Design Studio\nRouting / SWIFT: FCBUS33\nReference: Include invoice number on transfer',
+      'Bank: Example Commerce Bank\nAccount Name: Northstar Design Studio\nRouting / SWIFT: EXAMPLE00\nReference: Include invoice number on transfer',
     notes:
       settings.defaultNotes ||
       'Thank you for your business. This is an editable sample invoice you can modify or delete at any time.',

@@ -6,7 +6,7 @@ import {
   getEffectiveStatus,
   getPaymentTermLabel,
 } from '../utils/dates';
-import { getImageDimensions } from '../utils/logo';
+import { getImageDimensions, isSafeLogoDataUrl } from '../utils/logo';
 import {
   calculateLineTotal,
   formatCurrencyForPdf,
@@ -34,6 +34,11 @@ const COLORS = {
   draft: [75, 85, 99] as [number, number, number],
 };
 
+function stripControlChars(input: string): string {
+  // Remove invisible ASCII control chars except \n and \r
+  return input.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+}
+
 function sanitizeFilename(input: string): string {
   return input
     .trim()
@@ -50,8 +55,9 @@ function drawTextLines(
   maxWidth: number,
   lineHeight: number,
   align: 'left' | 'right' = 'left',
+  allowPageBreak = false,
 ): number {
-  const cleaned = text.trim();
+  const cleaned = stripControlChars(text).trim();
   if (!cleaned) return y;
   const paragraphs = cleaned.split(/\r?\n/);
   let cursorY = y;
@@ -62,8 +68,24 @@ function drawTextLines(
       continue;
     }
     const lines = doc.splitTextToSize(trimmed, maxWidth) as string[];
-    doc.text(lines, x, cursorY, { align });
-    cursorY += lines.length * lineHeight;
+    if (!allowPageBreak) {
+      doc.text(lines, x, cursorY, { align });
+      cursorY += lines.length * lineHeight;
+      continue;
+    }
+    for (const line of lines) {
+      if (cursorY + lineHeight > PAGE_HEIGHT - MARGIN_BOTTOM) {
+        const currentPage = doc.getCurrentPageInfo().pageNumber;
+        if (currentPage < doc.getNumberOfPages()) {
+          doc.setPage(currentPage + 1);
+        } else {
+          doc.addPage();
+        }
+        cursorY = MARGIN_TOP + 4;
+      }
+      doc.text(line, x, cursorY, { align });
+      cursorY += lineHeight;
+    }
   }
   return cursorY;
 }
@@ -91,8 +113,8 @@ export async function downloadInvoicePdf(invoice: Invoice): Promise<void> {
 
   let leftY = MARGIN_TOP;
 
-  // Logo (preserving aspect ratio)
-  if (invoice.business.logoDataUrl) {
+  // Logo (re-verified for defense-in-depth, preserving aspect ratio)
+  if (isSafeLogoDataUrl(invoice.business.logoDataUrl)) {
     try {
       const dims = await getImageDimensions(invoice.business.logoDataUrl);
       const maxW = 40;
@@ -236,7 +258,7 @@ export async function downloadInvoicePdf(invoice: Invoice): Promise<void> {
   const tableStartY = Math.max(billY, metaRowY) + 8;
 
   const bodyRows = invoice.items.map((item) => [
-    item.description.trim() || 'Item',
+    stripControlChars(item.description).trim() || 'Item',
     formatQuantity(item.quantity),
     formatCurrencyForPdf(item.unitPrice, invoice.currency),
     formatCurrencyForPdf(calculateLineTotal(item), invoice.currency),
@@ -366,23 +388,43 @@ export async function downloadInvoicePdf(invoice: Invoice): Promise<void> {
     const halfWidth = (CONTENT_WIDTH - colGap) / 2;
 
     if (hasPaymentInfo && hasNotes) {
+      const startSectionY = cursorY;
+      const startSectionPage = doc.getNumberOfPages();
+
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.5);
       doc.setTextColor(...COLORS.textMuted);
-      doc.text('PAYMENT INFORMATION', MARGIN_X, cursorY);
-      doc.text('NOTES & TERMS', MARGIN_X + halfWidth + colGap, cursorY);
+      doc.text('PAYMENT INFORMATION', MARGIN_X, startSectionY);
+      doc.text('NOTES & TERMS', MARGIN_X + halfWidth + colGap, startSectionY);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.7);
       doc.setTextColor(...COLORS.textSecondary);
-      drawTextLines(doc, invoice.paymentInfo, MARGIN_X, cursorY + 4.8, halfWidth, 4.1);
+      drawTextLines(
+        doc,
+        invoice.paymentInfo,
+        MARGIN_X,
+        startSectionY + 4.8,
+        halfWidth,
+        4.1,
+        'left',
+        true,
+      );
+
+      // Rewind to the starting page so both columns align cleanly from top
+      doc.setPage(startSectionPage);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.7);
+      doc.setTextColor(...COLORS.textSecondary);
       drawTextLines(
         doc,
         invoice.notes,
         MARGIN_X + halfWidth + colGap,
-        cursorY + 4.8,
+        startSectionY + 4.8,
         halfWidth,
         4.1,
+        'left',
+        true,
       );
     } else if (hasPaymentInfo) {
       doc.setFont('helvetica', 'bold');
@@ -392,7 +434,7 @@ export async function downloadInvoicePdf(invoice: Invoice): Promise<void> {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.7);
       doc.setTextColor(...COLORS.textSecondary);
-      drawTextLines(doc, invoice.paymentInfo, MARGIN_X, cursorY + 4.8, CONTENT_WIDTH, 4.1);
+      drawTextLines(doc, invoice.paymentInfo, MARGIN_X, cursorY + 4.8, CONTENT_WIDTH, 4.1, 'left', true);
     } else {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.5);
@@ -401,7 +443,7 @@ export async function downloadInvoicePdf(invoice: Invoice): Promise<void> {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.7);
       doc.setTextColor(...COLORS.textSecondary);
-      drawTextLines(doc, invoice.notes, MARGIN_X, cursorY + 4.8, CONTENT_WIDTH, 4.1);
+      drawTextLines(doc, invoice.notes, MARGIN_X, cursorY + 4.8, CONTENT_WIDTH, 4.1, 'left', true);
     }
   }
 
@@ -428,7 +470,7 @@ export async function downloadInvoicePdf(invoice: Invoice): Promise<void> {
     });
   }
 
-  const filePart = sanitizeFilename(invoice.invoiceNumber || 'invoice');
+  const filePart = sanitizeFilename(invoice.invoiceNumber) || 'invoice';
   const clientPart = sanitizeFilename(invoice.client.company || invoice.client.name || '');
   const filename = clientPart ? `${filePart}_${clientPart}.pdf` : `${filePart}.pdf`;
 

@@ -30,12 +30,13 @@ import type {
   Invoice,
   PersistedWorkspace,
 } from './types/invoice';
-import { addDaysToIsoDate, formatInvoiceNumber, getTodayIsoDate } from './utils/dates';
+import { addDaysToIsoDate, calculateDueDate, formatInvoiceNumber, getTodayIsoDate } from './utils/dates';
 import { buildSampleInvoice } from './utils/sampleInvoice';
 
 type ConfirmState =
   | { kind: 'delete_invoice'; invoice: Invoice }
   | { kind: 'clear_all' }
+  | { kind: 'discard_changes'; nextView: AppView }
   | null;
 
 const NAV_ITEMS: Array<{
@@ -57,6 +58,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [confirmState, setConfirmState] = useState<ConfirmState>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [editorDirty, setEditorDirty] = useState(false);
 
   const notify = useCallback((kind: 'success' | 'error', text: string) => {
     setToast({ id: generateId(), kind, text });
@@ -87,11 +89,24 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [mobileMenuOpen]);
 
-  const navigate = useCallback((nextView: AppView) => {
+  const applyNavigation = useCallback((nextView: AppView) => {
     setView(nextView);
+    setEditorDirty(false);
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
+
+  const navigate = useCallback(
+    (nextView: AppView) => {
+      if ((view.name === 'create' || view.name === 'edit') && editorDirty) {
+        setMobileMenuOpen(false);
+        setConfirmState({ kind: 'discard_changes', nextView });
+        return;
+      }
+      applyNavigation(nextView);
+    },
+    [view.name, editorDirty, applyNavigation],
+  );
 
   const handleSaveInvoice = useCallback(
     (invoice: Invoice, options?: { openPreview?: boolean }) => {
@@ -100,20 +115,29 @@ export default function App() {
         ? workspace.invoices.map((inv) => (inv.id === invoice.id ? invoice : inv))
         : [invoice, ...workspace.invoices];
 
-      // Auto-increment sequence only when creating a new invoice
+      // Auto-increment sequence when creating a new invoice using the configured prefix
       let nextSettings = workspace.settings;
       if (!exists) {
-        const expected = formatInvoiceNumber(
-          workspace.settings.numbering.prefix,
-          workspace.settings.numbering.nextNumber,
-          workspace.settings.numbering.padding,
-        );
+        const { prefix, nextNumber } = workspace.settings.numbering;
+        let bumpedNext = nextNumber;
+        const expected = formatInvoiceNumber(prefix, nextNumber, workspace.settings.numbering.padding);
         if (invoice.invoiceNumber === expected) {
+          bumpedNext = nextNumber + 1;
+        } else if (invoice.invoiceNumber.startsWith(prefix)) {
+          const suffix = invoice.invoiceNumber.slice(prefix.length);
+          if (/^\d+$/.test(suffix)) {
+            const parsed = parseInt(suffix, 10);
+            if (Number.isFinite(parsed) && parsed >= nextNumber) {
+              bumpedNext = parsed + 1;
+            }
+          }
+        }
+        if (bumpedNext !== nextNumber) {
           nextSettings = {
             ...workspace.settings,
             numbering: {
               ...workspace.settings.numbering,
-              nextNumber: workspace.settings.numbering.nextNumber + 1,
+              nextNumber: bumpedNext,
             },
           };
         }
@@ -127,13 +151,14 @@ export default function App() {
 
       notify('success', exists ? `Saved changes to ${invoice.invoiceNumber}.` : `Created ${invoice.invoiceNumber}.`);
 
+      setEditorDirty(false);
       if (options?.openPreview) {
-        navigate({ name: 'view', invoiceId: invoice.id });
+        applyNavigation({ name: 'view', invoiceId: invoice.id });
       } else if (!exists) {
-        navigate({ name: 'invoices' });
+        applyNavigation({ name: 'invoices' });
       }
     },
-    [workspace, persistNext, notify, navigate],
+    [workspace, persistNext, notify, applyNavigation],
   );
 
   const handleDuplicateInvoice = useCallback(
@@ -162,12 +187,15 @@ export default function App() {
         );
       }
 
+      const computedDue =
+        calculateDueDate(today, source.paymentTerms) ?? addDaysToIsoDate(today, 30);
+
       const duplicated: Invoice = {
         ...source,
         id: generateId(),
         invoiceNumber: candidate,
         issueDate: today,
-        dueDate: addDaysToIsoDate(today, 30),
+        dueDate: computedDue,
         status: 'draft',
         paidAt: null,
         business: { ...source.business },
@@ -286,8 +314,10 @@ export default function App() {
       clearWorkspace();
       setWorkspace(createDefaultWorkspace());
       setStorageWarning(null);
-      navigate({ name: 'dashboard' });
+      applyNavigation({ name: 'dashboard' });
       notify('success', 'All local invoices and settings cleared.');
+    } else if (confirmState.kind === 'discard_changes') {
+      applyNavigation(confirmState.nextView);
     }
 
     setConfirmState(null);
@@ -482,6 +512,7 @@ export default function App() {
               onCancel={() => navigate({ name: 'dashboard' })}
               onDownloadPdf={handleDownloadPdf}
               onError={(msg) => notify('error', msg)}
+              onDirtyChange={setEditorDirty}
             />
           )}
 
@@ -496,6 +527,7 @@ export default function App() {
               onCancel={() => navigate({ name: 'view', invoiceId: activeInvoice.id })}
               onDownloadPdf={handleDownloadPdf}
               onError={(msg) => notify('error', msg)}
+              onDirtyChange={setEditorDirty}
             />
           )}
 
@@ -548,17 +580,23 @@ export default function App() {
         title={
           confirmState?.kind === 'clear_all'
             ? 'Clear all local data?'
-            : `Delete ${confirmState?.invoice.invoiceNumber ?? 'invoice'}?`
+            : confirmState?.kind === 'discard_changes'
+              ? 'Discard unsaved changes?'
+              : `Delete ${confirmState?.invoice.invoiceNumber ?? 'invoice'}?`
         }
         description={
           confirmState?.kind === 'clear_all'
             ? 'This will permanently remove all saved invoices, business profile details, and preferences from this browser. Export a JSON backup first if you need to keep them.'
-            : 'This action cannot be undone. Export a PDF or backup first if you need a copy of this invoice.'
+            : confirmState?.kind === 'discard_changes'
+              ? 'You have unsaved edits on this invoice. Leaving now will discard them.'
+              : 'This action cannot be undone. Export a PDF or backup first if you need a copy of this invoice.'
         }
         confirmLabel={
           confirmState?.kind === 'clear_all'
             ? en.actions.clearData
-            : en.actions.confirmDelete
+            : confirmState?.kind === 'discard_changes'
+              ? 'Discard Changes'
+              : en.actions.confirmDelete
         }
         destructive
         onConfirm={handleConfirmAction}

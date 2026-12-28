@@ -26,12 +26,13 @@ Thank you for your interest in contributing to Invoice Generator.
 
 3. Keep changes focused, readable, and consistent with existing TypeScript and Tailwind v4 conventions.
 
-4. Before opening a pull request, verify:
+4. Before opening a pull request, run all checks:
 
    ```bash
-   npm run lint
-   npm run build
+   npm run check
    ```
+
+   This runs `npm run lint` (TypeScript), `npm test` (Vitest unit tests), and `npm run build` (Vite production build).
 
 5. Commit with clear, meaningful messages (e.g., `feat: add recurring invoice templates`, `fix: prevent rounding drift on percentage discount`).
 

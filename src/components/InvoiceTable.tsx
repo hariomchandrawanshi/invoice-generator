@@ -63,8 +63,15 @@ export function InvoiceTable({
               return (
                 <tr
                   key={inv.id}
+                  tabIndex={0}
                   onClick={() => onView(inv.id)}
-                  className="group cursor-pointer hover:bg-[#F9FAFB] transition-colors"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onView(inv.id);
+                    }
+                  }}
+                  className="group cursor-pointer hover:bg-[#F9FAFB] focus-visible:bg-[#F9FAFB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1D4ED8]/40 transition-colors"
                 >
                   <td className="py-3 pl-5 pr-3 font-mono text-[13px] font-medium text-[#0F172A] whitespace-nowrap tabular-nums">
                     {inv.invoiceNumber}

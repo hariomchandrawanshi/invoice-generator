@@ -1,4 +1,9 @@
 import type { Invoice } from '../types/invoice';
+import { parseLocalIsoDate } from './dates';
+
+export const MAX_NUMERIC_VALUE = 1_000_000_000;
+export const MAX_INVOICE_NUMBER_LENGTH = 64;
+export const MAX_DESCRIPTION_LENGTH = 1000;
 
 export interface InvoiceValidationErrors {
   invoiceNumber?: string;
@@ -16,18 +21,26 @@ export interface InvoiceValidationErrors {
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EXPLICIT_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
 export function isValidEmail(value: string): boolean {
-  if (!value.trim()) return true;
-  return EMAIL_RE.test(value.trim());
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (trimmed.length > 254) return false;
+  return EMAIL_RE.test(trimmed);
 }
 
 export function isValidUrl(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed) return true;
+  if (trimmed.length > 2048) return false;
+  if (EXPLICIT_SCHEME_RE.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
+    return false;
+  }
   try {
     const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
     const parsed = new URL(withProtocol);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
     return Boolean(parsed.hostname && parsed.hostname.includes('.'));
   } catch {
     return false;
@@ -43,6 +56,8 @@ export function validateInvoice(
   const num = invoice.invoiceNumber.trim();
   if (!num) {
     errors.invoiceNumber = 'Invoice number is required.';
+  } else if (num.length > MAX_INVOICE_NUMBER_LENGTH) {
+    errors.invoiceNumber = `Invoice number must be ${MAX_INVOICE_NUMBER_LENGTH} characters or fewer.`;
   } else {
     const duplicate = existingInvoices.some(
       (inv) => inv.id !== invoice.id && inv.invoiceNumber.trim().toLowerCase() === num.toLowerCase(),
@@ -52,13 +67,17 @@ export function validateInvoice(
     }
   }
 
-  if (!invoice.issueDate) {
-    errors.issueDate = 'Issue date is required.';
+  if (!invoice.issueDate || !parseLocalIsoDate(invoice.issueDate)) {
+    errors.issueDate = 'Enter a valid issue date.';
   }
 
-  if (!invoice.dueDate) {
-    errors.dueDate = 'Due date is required.';
-  } else if (invoice.issueDate && invoice.dueDate < invoice.issueDate) {
+  if (!invoice.dueDate || !parseLocalIsoDate(invoice.dueDate)) {
+    errors.dueDate = 'Enter a valid due date.';
+  } else if (
+    invoice.issueDate &&
+    parseLocalIsoDate(invoice.issueDate) &&
+    invoice.dueDate < invoice.issueDate
+  ) {
     errors.dueDate = 'Due date cannot be earlier than the issue date.';
   }
 
@@ -71,7 +90,7 @@ export function validateInvoice(
   }
 
   if (!isValidUrl(invoice.business.website)) {
-    errors.businessWebsite = 'Enter a valid website URL.';
+    errors.businessWebsite = 'Enter a valid http(s) website URL.';
   }
 
   if (!invoice.client.name.trim() && !invoice.client.company.trim()) {
@@ -89,12 +108,18 @@ export function validateInvoice(
       const itemErr: { description?: string; quantity?: string; unitPrice?: string } = {};
       if (!item.description.trim()) {
         itemErr.description = 'Description required.';
+      } else if (item.description.length > MAX_DESCRIPTION_LENGTH) {
+        itemErr.description = `Max ${MAX_DESCRIPTION_LENGTH} characters.`;
       }
       if (!Number.isFinite(item.quantity) || item.quantity <= 0) {
         itemErr.quantity = 'Must be > 0.';
+      } else if (item.quantity > MAX_NUMERIC_VALUE) {
+        itemErr.quantity = 'Value is too large.';
       }
       if (!Number.isFinite(item.unitPrice) || item.unitPrice < 0) {
         itemErr.unitPrice = 'Must be ≥ 0.';
+      } else if (item.unitPrice > MAX_NUMERIC_VALUE) {
+        itemErr.unitPrice = 'Value is too large.';
       }
       if (itemErr.description || itemErr.quantity || itemErr.unitPrice) {
         errors.itemErrors[item.id] = itemErr;
@@ -106,6 +131,8 @@ export function validateInvoice(
     errors.discountValue = 'Discount cannot be negative.';
   } else if (invoice.discountType === 'percentage' && invoice.discountValue > 100) {
     errors.discountValue = 'Percentage discount cannot exceed 100%.';
+  } else if (invoice.discountValue > MAX_NUMERIC_VALUE) {
+    errors.discountValue = 'Discount value is too large.';
   }
 
   if (!Number.isFinite(invoice.taxRate) || invoice.taxRate < 0 || invoice.taxRate > 100) {

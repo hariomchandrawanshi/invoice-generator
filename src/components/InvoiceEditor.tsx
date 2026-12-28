@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -50,6 +50,7 @@ interface InvoiceEditorProps {
   onCancel: () => void;
   onDownloadPdf: (invoice: Invoice) => void;
   onError: (message: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 function buildInitialDraft(
@@ -121,14 +122,38 @@ export function InvoiceEditor({
   onCancel,
   onDownloadPdf,
   onError,
+  onDirtyChange,
 }: InvoiceEditorProps) {
   const [draft, setDraft] = useState<Invoice>(() =>
     buildInitialDraft(mode, initialInvoice, settings),
   );
+  const [savedSnapshot, setSavedSnapshot] = useState<string>(() => JSON.stringify(draft));
   const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
   const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const [logoUploading, setLogoUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isDirty = useMemo(() => JSON.stringify(draft) !== savedSnapshot, [draft, savedSnapshot]);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isDirty]);
 
   const savedClients = useMemo(
     () => extractSavedClients(existingInvoices),
@@ -268,6 +293,8 @@ export function InvoiceEditor({
       createdAt: mode === 'create' ? nowIso : draft.createdAt,
     };
 
+    setSavedSnapshot(JSON.stringify(draft));
+    onDirtyChange?.(false);
     onSave(cleaned, { openPreview });
   };
 

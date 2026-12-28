@@ -15,6 +15,7 @@ import type {
 import { formatInvoiceNumber, PAYMENT_TERMS } from '../utils/dates';
 import { processLogoFile } from '../utils/logo';
 import { CURRENCY_LIST } from '../utils/money';
+import { isValidEmail, isValidUrl } from '../utils/validation';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -91,6 +92,14 @@ export function SettingsView({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isValidEmail(form.business.email)) {
+      onNotify('error', 'Enter a valid business email address before saving.');
+      return;
+    }
+    if (!isValidUrl(form.business.website)) {
+      onNotify('error', 'Enter a valid business website URL before saving.');
+      return;
+    }
     onSaveSettings({
       ...form,
       numbering: {
@@ -527,13 +536,46 @@ export function SettingsView({
 
       {/* Data Management & Privacy */}
       <section className="bg-white border border-[#E4E7EC] rounded-lg p-6 space-y-4">
-        <div>
+        <div className="space-y-3">
           <h2 className="font-display text-[16px] font-semibold text-[#0F172A]">
             {en.settings.dataManagement}
           </h2>
-          <p className="mt-1 text-[13.5px] text-[#4B5563]">
-            {en.settings.privacyNote}
-          </p>
+
+          <div className="space-y-2 text-[13.5px] leading-relaxed text-[#4B5563]">
+            <p>
+              <strong>Local-only storage (unencrypted):</strong> Your invoices, client details,
+              logos, and settings are saved directly in this browser&apos;s{' '}
+              <code className="font-mono text-[12.5px] text-[#0F172A]">localStorage</code> in
+              unencrypted form. Invoice contents are never uploaded to an external server or API.
+            </p>
+            <p className="text-[13px] text-[#6B7280]">
+              External network note: the page loads web fonts from Google Fonts, which receives
+              standard browser request metadata (such as IP address) but never any invoice data.
+            </p>
+          </div>
+
+          <div className="px-3.5 py-3 bg-[#FFFBEB] border border-[#FDE68A] rounded-md text-[13px] leading-relaxed text-[#92400E] space-y-1">
+            <p className="font-medium">Important privacy &amp; backup guidance</p>
+            <p>
+              Do not store sensitive financial records on a shared or public device without using{' '}
+              <strong>Clear All Data</strong> afterward. Clearing browser history or site data
+              permanently deletes local invoices unless you have a saved backup.
+            </p>
+          </div>
+
+          <div className="pt-1 text-[13px] leading-relaxed text-[#4B5563] space-y-1">
+            <p className="font-medium text-[#111827]">How to back up and recover your data</p>
+            <ol className="list-decimal list-inside space-y-0.5">
+              <li>
+                Select <strong>Export Backup (JSON)</strong> to save a copy of all invoices and
+                settings to your computer or encrypted cloud drive.
+              </li>
+              <li>
+                To recover on another browser or device, open <strong>Settings</strong> and select{' '}
+                <strong>Import Backup (JSON)</strong>. Imported files are validated before loading.
+              </li>
+            </ol>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 pt-1">

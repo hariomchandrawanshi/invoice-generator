@@ -32,9 +32,14 @@ Screenshots can be added to `docs/screenshots/` after running the app locally:
 - **Icons**: Lucide React
 - **Typography**: Plus Jakarta Sans, DM Sans, IBM Plex Mono
 - **PDF Engine**: `jsPDF` + `jspdf-autotable`
-- **Persistence**: Browser `localStorage` with schema sanitization (`src/services/storage.ts`)
+- **Testing & CI**: Vitest + GitHub Actions (`.github/workflows/ci.yml`)
+- **Persistence**: Browser `localStorage` with schema validation and JSON backup/restore (`src/services/storage.ts`)
+
+> **Privacy & Backup Note:** All invoices and settings stay in your browser's `localStorage` — no external database or server receives your data. Clearing browser data or changing devices removes local invoices, so export a JSON backup regularly from **Settings**.
 
 ## Installation
+
+Prerequisites: **Node.js 20+** (Node 22 recommended) and **npm**.
 
 1. Clone the repository:
 
@@ -57,10 +62,22 @@ Start the development server:
 npm run dev
 ```
 
-Type-check the project:
+Run type-checking:
 
 ```bash
 npm run lint
+```
+
+Run the automated unit test suite:
+
+```bash
+npm test
+```
+
+Run all verification checks (type-check, unit tests, and production build):
+
+```bash
+npm run check
 ```
 
 Create a production build:
@@ -95,6 +112,11 @@ src/
   services/
     pdf.ts                 # Multi-page vector A4 PDF generator
     storage.ts             # localStorage abstraction & JSON backup helpers
+  test/
+    dates.test.ts          # Date arithmetic, payment terms & overdue tests
+    money.test.ts          # Decimal math, discount, tax & currency tests
+    storage.test.ts        # Persistence, backup & security validation tests
+    validation.test.ts     # Form validation & duplicate number tests
   types/
     invoice.ts             # Shared TypeScript interfaces
   utils/

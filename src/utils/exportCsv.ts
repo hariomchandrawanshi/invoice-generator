@@ -2,12 +2,14 @@ import type { Invoice } from '../types/invoice';
 import { getEffectiveStatus } from './dates';
 import { getInvoiceTotal } from './money';
 
-function escapeCsvCell(value: string | number): string {
-  const str = String(value);
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
+export function escapeCsvCell(value: string | number): string {
+  const raw = String(value);
+  const neutralized =
+    typeof value === 'string' && /^([=+\-@\t\r]|\s+[=+\-@])/.test(raw) ? `'${raw}` : raw;
+  if (/[",\n\r]/.test(neutralized)) {
+    return `"${neutralized.replace(/"/g, '""')}"`;
   }
-  return str;
+  return neutralized;
 }
 
 /** Export a list of invoices as a clean spreadsheet-ready CSV file. */
