@@ -1,0 +1,6 @@
+{
+  "name": "Invoice Generator",
+  "description": "A simple, professional, and free invoicing tool that helps freelancers, designers, developers, agencies, and small businesses create, manage, and download A4 PDF invoices.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
