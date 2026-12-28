@@ -8,11 +8,7 @@ import {
   saveWorkspace,
 } from '../services/storage';
 import { escapeCsvCell } from '../utils/exportCsv';
-import {
-  isSafeLogoDataUrl,
-  isSafeSvgContent,
-  verifyImageSignature,
-} from '../utils/logo';
+import { isSafeLogoDataUrl } from '../utils/logo';
 
 function createMemoryStorage() {
   const store = new Map<string, string>();
@@ -41,40 +37,6 @@ describe('isSafeLogoDataUrl', () => {
     expect(isSafeLogoDataUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=')).toBe(false);
     expect(isSafeLogoDataUrl('')).toBe(false);
     expect(isSafeLogoDataUrl(`data:image/png;base64,${'A'.repeat(600 * 1024)}`)).toBe(false);
-  });
-});
-
-describe('verifyImageSignature', () => {
-  it('accepts valid PNG, JPEG, and WebP magic bytes and rejects spoofed headers', () => {
-    expect(
-      verifyImageSignature(
-        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-        'image/png',
-      ),
-    ).toBe(true);
-    expect(verifyImageSignature(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), 'image/jpeg')).toBe(true);
-    expect(
-      verifyImageSignature(
-        new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),
-        'image/webp',
-      ),
-    ).toBe(true);
-
-    // Executable/text bytes masquerading as PNG
-    expect(verifyImageSignature(new Uint8Array([0x3c, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74, 0x3e]), 'image/png')).toBe(false);
-    expect(verifyImageSignature(new Uint8Array([0x4d, 0x5a, 0x90, 0x00]), 'image/jpeg')).toBe(false);
-  });
-});
-
-describe('isSafeSvgContent', () => {
-  it('accepts simple static SVGs and blocks scripts, event handlers, foreignObject, and external hrefs', () => {
-    expect(isSafeSvgContent('<svg xmlns="http://www.w3.org/2000/svg"><circle cx="10" cy="10" r="8"/></svg>')).toBe(true);
-    expect(isSafeSvgContent('<svg><script>alert(1)</script></svg>')).toBe(false);
-    expect(isSafeSvgContent('<svg onload="alert(1)"></svg>')).toBe(false);
-    expect(isSafeSvgContent('<svg><foreignObject></foreignObject></svg>')).toBe(false);
-    expect(isSafeSvgContent('<svg><a href="javascript:alert(1)"></a></svg>')).toBe(false);
-    expect(isSafeSvgContent('<svg><image href="https://evil.example/a.png"/></svg>')).toBe(false);
-    expect(isSafeSvgContent('not an svg')).toBe(false);
   });
 });
 

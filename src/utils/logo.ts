@@ -16,90 +16,24 @@ export function isSafeLogoDataUrl(value: unknown): value is string {
 }
 
 /**
- * Inspect binary header bytes to verify an uploaded file genuinely matches
- * its declared image format (blocks renamed executables or spoofed MIME types).
+ * Validate file type and size, decode as an image, and resize into a crisp PNG
+ * data URL suitable for localStorage and jsPDF embedding.
  */
-export function verifyImageSignature(bytes: Uint8Array, mimeType: string): boolean {
-  if (bytes.length < 4) return false;
-  if (mimeType === 'image/png') {
-    return (
-      bytes.length >= 8 &&
-      bytes[0] === 0x89 &&
-      bytes[1] === 0x50 &&
-      bytes[2] === 0x4e &&
-      bytes[3] === 0x47 &&
-      bytes[4] === 0x0d &&
-      bytes[5] === 0x0a &&
-      bytes[6] === 0x1a &&
-      bytes[7] === 0x0a
-    );
-  }
-  if (mimeType === 'image/jpeg') {
-    return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-  }
-  if (mimeType === 'image/webp') {
-    return (
-      bytes.length >= 12 &&
-      bytes[0] === 0x52 && // R
-      bytes[1] === 0x49 && // I
-      bytes[2] === 0x46 && // F
-      bytes[3] === 0x46 && // F
-      bytes[8] === 0x57 && // W
-      bytes[9] === 0x45 && // E
-      bytes[10] === 0x42 && // B
-      bytes[11] === 0x50 // P
-    );
-  }
-  return false;
-}
-
-/**
- * Reject SVG files containing active scripts, foreignObject embeds, inline event
- * handlers, javascript: URIs, or external href references before rasterization.
- */
-export function isSafeSvgContent(svgText: string): boolean {
-  const trimmed = svgText.trim();
-  if (!/<svg[\s>]/i.test(trimmed)) return false;
-  if (/<\s*(script|foreignobject|iframe|object|embed|link|meta)\b/i.test(trimmed)) {
-    return false;
-  }
-  if (/\son[a-z]+\s*=/i.test(trimmed)) return false;
-  if (/javascript\s*:/i.test(trimmed)) return false;
-  if (/(?:xlink:)?href\s*=\s*["']\s*(?:https?:|\/\/|data:text\/html)/i.test(trimmed)) {
-    return false;
-  }
-  return true;
-}
-
-/**
- * Validate file type, magic bytes/content, dimensions, and size, then rasterize
- * into a bounded PNG data URL suitable for localStorage and jsPDF embedding.
- */
-export async function processLogoFile(file: File): Promise<string> {
-  if (!ALLOWED_TYPES.includes(file.type)) {
-    throw new Error('Please upload a PNG, JPG, WebP, or SVG image.');
-  }
-  if (file.size === 0) {
-    throw new Error('The selected logo file is empty.');
-  }
-  if (file.size > MAX_FILE_SIZE_BYTES) {
-    throw new Error('Logo file must be 2 MB or smaller.');
-  }
-
-  // Verify real file content before passing to Image decoder
-  if (file.type === 'image/svg+xml') {
-    const svgText = await file.text();
-    if (!isSafeSvgContent(svgText)) {
-      throw new Error('This SVG logo contains unsupported or unsafe markup. Please upload a PNG or JPG.');
-    }
-  } else {
-    const headerBuffer = await file.slice(0, 16).arrayBuffer();
-    if (!verifyImageSignature(new Uint8Array(headerBuffer), file.type)) {
-      throw new Error('File content does not match the selected image type.');
-    }
-  }
-
+export function processLogoFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (!ALLOWED_TYPES.includes(file.type)) {
+      reject(new Error('Please upload a PNG, JPG, WebP, or SVG image.'));
+      return;
+    }
+    if (file.size === 0) {
+      reject(new Error('The selected logo file is empty.'));
+      return;
+    }
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      reject(new Error('Logo file must be 2 MB or smaller.'));
+      return;
+    }
+
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Failed to read the selected image file.'));
     reader.onload = () => {
